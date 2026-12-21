@@ -1,0 +1,28 @@
+name: Extract package
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract uploaded package and remove archive
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pkg
+          unzip -o dark-factory-publish.zip -d /tmp/pkg
+          shopt -s dotglob nullglob
+          entries=(/tmp/pkg/*)
+          src=/tmp/pkg
+          if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then src="${entries[0]}"; fi
+          cp -a "$src"/. .
+          rm -rf __MACOSX .DS_Store
+          rm -f dark-factory-publish.zip .github/workflows/extract-package.yml
+          rmdir .github/workflows .github 2>/dev/null || true
+          find . -path ./.git -prune -o -type f -print | sort
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Extract Dark Factory package files"
+          git push
