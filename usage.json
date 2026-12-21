@@ -1,0 +1,26 @@
+{
+  "note": "Seats ran on OpenCode harness, which does not appear in harness usage output; no token/spend figures are claimed. Model: opencode/deepseek-v4.1-flash-free (free tier).",
+  "seats": [
+    {
+      "seat": "df-planner",
+      "harness": "OpenCode",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "tokens": null,
+      "spend_usd": 0
+    },
+    {
+      "seat": "df-builder",
+      "harness": "OpenCode",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "tokens": null,
+      "spend_usd": 0
+    },
+    {
+      "seat": "df-checker",
+      "harness": "OpenCode",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "tokens": null,
+      "spend_usd": 0
+    }
+  ]
+}

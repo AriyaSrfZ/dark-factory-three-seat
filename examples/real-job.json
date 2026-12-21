@@ -1,0 +1,89 @@
+{
+  "name": "logstats-cli",
+  "description": "Real non-toy multi-stage build: log parser + aggregation + CLI, 3 stages, 9 files, unit tests per stage, one declared repair exercising the bounded defect loop on the aggregation stage.",
+  "stages": [
+    {
+      "name": "core-parser",
+      "files": {
+        "logstats/__init__.py": "\"\"\"logstats: parse and summarise structured service logs.\"\"\"\nfrom .parser import LogRecord, parse_line, parse_lines\n\n__all__ = [\"LogRecord\", \"parse_line\", \"parse_lines\"]\n__version__ = \"1.0.0\"\n",
+        "logstats/parser.py": "\"\"\"Parser for lines like:\n2026-12-18T08:00:01Z INFO api request completed ms=42\nMalformed lines are skipped by parse_lines and reported by count.\"\"\"\nimport re\nfrom dataclasses import dataclass\n\n_LINE = re.compile(\n    r\"^(?P<ts>\\S+) (?P<level>DEBUG|INFO|WARN|ERROR) (?P<service>[\\w-]+) \"\n    r\"(?P<message>.*?)(?: ms=(?P<ms>\\d+))?$\")\n\n@dataclass(frozen=True)\nclass LogRecord:\n    ts: str\n    level: str\n    service: str\n    message: str\n    ms: int | None = None\n\ndef parse_line(line):\n    m = _LINE.match(line.strip())\n    if not m:\n        return None\n    d = m.groupdict()\n    return LogRecord(d[\"ts\"], d[\"level\"], d[\"service\"], d[\"message\"],\n                     int(d[\"ms\"]) if d[\"ms\"] else None)\n\ndef parse_lines(lines):\n    records, skipped = [], 0\n    for line in lines:\n        if not line.strip():\n            continue\n        rec = parse_line(line)\n        if rec is None:\n            skipped += 1\n        else:\n            records.append(rec)\n    return records, skipped\n",
+        "tests/test_parser.py": "import unittest\nfrom logstats.parser import parse_line, parse_lines\n\nclass TestParser(unittest.TestCase):\n    def test_full_line(self):\n        r = parse_line(\"2026-12-18T08:00:01Z INFO api request completed ms=42\")\n        self.assertEqual((r.level, r.service, r.ms), (\"INFO\", \"api\", 42))\n        self.assertEqual(r.message, \"request completed\")\n    def test_no_ms(self):\n        r = parse_line(\"2026-12-18T08:00:02Z ERROR db connection refused\")\n        self.assertEqual(r.level, \"ERROR\"); self.assertIsNone(r.ms)\n    def test_malformed_skipped_and_counted(self):\n        recs, skipped = parse_lines([\"garbage\", \"\",\n            \"2026-12-18T08:00:03Z WARN cache eviction storm ms=7\"])\n        self.assertEqual((len(recs), skipped), (1, 1))\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+      },
+      "checks": [
+        [
+          "python3",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests"
+        ],
+        [
+          "python3",
+          "-c",
+          "from logstats import parse_line; r=parse_line('2026-12-18T08:00:01Z INFO api ok ms=5'); assert r.ms==5 and r.service=='api'"
+        ]
+      ]
+    },
+    {
+      "name": "aggregation",
+      "files": {
+        "logstats/aggregate.py": "\"\"\"Aggregation over parsed log records.\"\"\"\nfrom collections import Counter\n\ndef summarize(records):\n    by_level = Counter(r.level for r in records)\n    by_service = Counter(r.service for r in records)\n    timed = [r.ms for r in records if r.ms is not None]\n    errors = by_level.get(\"ERROR\", 0) + by_level.get(\"WARN\", 0)\n    return {\n        \"total\": len(records),\n        \"by_level\": dict(sorted(by_level.items())),\n        \"by_service\": dict(sorted(by_service.items())),\n        \"error_rate\": round(errors / len(records), 4) if records else 0.0,\n        \"avg_ms\": round(sum(timed) / len(timed), 2) if timed else None,\n        \"max_ms\": max(timed) if timed else None,\n    }\n",
+        "tests/test_aggregate.py": "import unittest\nfrom logstats.parser import parse_lines\nfrom logstats.aggregate import summarize\n\nLINES = [\n    \"2026-12-18T08:00:01Z INFO api ok ms=10\",\n    \"2026-12-18T08:00:02Z WARN api slow ms=90\",\n    \"2026-12-18T08:00:03Z ERROR db down\",\n    \"2026-12-18T08:00:04Z INFO db ok ms=20\",\n]\nclass TestAggregate(unittest.TestCase):\n    def test_summary(self):\n        s = summarize(parse_lines(LINES)[0])\n        self.assertEqual(s[\"total\"], 4)\n        self.assertEqual(s[\"by_level\"], {\"ERROR\": 1, \"INFO\": 2, \"WARN\": 1})\n        self.assertEqual(s[\"by_service\"], {\"api\": 2, \"db\": 2})\n        self.assertEqual(s[\"error_rate\"], 0.25)\n        self.assertEqual(s[\"avg_ms\"], 40.0)\n        self.assertEqual(s[\"max_ms\"], 90)\n    def test_empty(self):\n        s = summarize([])\n        self.assertEqual((s[\"total\"], s[\"error_rate\"], s[\"avg_ms\"]), (0, 0.0, None))\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+      },
+      "checks": [
+        [
+          "python3",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests"
+        ],
+        [
+          "python3",
+          "-c",
+          "from logstats.aggregate import summarize; assert summarize([])['total']==0"
+        ]
+      ],
+      "repairs": [
+        {
+          "when_code": "DF-BUILD-001",
+          "files": {
+            "logstats/aggregate.py": "\"\"\"Aggregation over parsed log records.\"\"\"\nfrom collections import Counter\n\ndef summarize(records):\n    by_level = Counter(r.level for r in records)\n    by_service = Counter(r.service for r in records)\n    timed = [r.ms for r in records if r.ms is not None]\n    errors = by_level.get(\"ERROR\", 0)  # WARN is not an error\n    return {\n        \"total\": len(records),\n        \"by_level\": dict(sorted(by_level.items())),\n        \"by_service\": dict(sorted(by_service.items())),\n        \"error_rate\": round(errors / len(records), 4) if records else 0.0,\n        \"avg_ms\": round(sum(timed) / len(timed), 2) if timed else None,\n        \"max_ms\": max(timed) if timed else None,\n    }\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cli",
+      "files": {
+        "logstats/cli.py": "\"\"\"CLI: logstats [--format text|json] [FILE]  (stdin when FILE omitted).\"\"\"\nimport argparse, json, sys\nfrom .parser import parse_lines\nfrom .aggregate import summarize\n\ndef main(argv=None):\n    ap = argparse.ArgumentParser(prog=\"logstats\")\n    ap.add_argument(\"file\", nargs=\"?\", help=\"log file (default: stdin)\")\n    ap.add_argument(\"--format\", choices=[\"text\", \"json\"], default=\"text\")\n    a = ap.parse_args(argv)\n    lines = open(a.file).read().splitlines() if a.file else sys.stdin.read().splitlines()\n    records, skipped = parse_lines(lines)\n    s = summarize(records); s[\"skipped\"] = skipped\n    if a.format == \"json\":\n        print(json.dumps(s, indent=2, sort_keys=True))\n    else:\n        print(f\"total={s['total']} skipped={skipped} error_rate={s['error_rate']}\")\n        print(\"by_level \" + \" \".join(f\"{k}={v}\" for k, v in s[\"by_level\"].items()))\n        print(\"by_service \" + \" \".join(f\"{k}={v}\" for k, v in s[\"by_service\"].items()))\n        print(f\"avg_ms={s['avg_ms']} max_ms={s['max_ms']}\")\n    return 0\n\nif __name__ == \"__main__\":\n    raise SystemExit(main())\n",
+        "logstats/__main__.py": "from .cli import main\n\nif __name__ == \"__main__\":\n    raise SystemExit(main())\n",
+        "data/sample.log": "2026-12-18T08:00:01Z INFO api request completed ms=42\n2026-12-18T08:00:02Z INFO api request completed ms=38\n2026-12-18T08:00:03Z WARN cache eviction storm ms=120\n2026-12-18T08:00:04Z ERROR db connection refused\n2026-12-18T08:00:05Z INFO db query completed ms=15\n2026-12-18T08:00:06Z ERROR api upstream timeout ms=2000\nnot a log line at all\n2026-12-18T08:00:07Z INFO worker job finished ms=300\n",
+        "README.md": "# logstats\n\nParse and summarise structured service logs. Pure Python 3.11 stdlib.\n\n## Run\n\n    python3 -m logstats data/sample.log\n    python3 -m logstats --format json data/sample.log\n    cat data/sample.log | python3 -m logstats\n\n## Test\n\n    python3 -m unittest discover -s tests -v\n\nBuilt stage by stage (core-parser, aggregation, cli) with acceptance\nchecks re-run from a clean copy by the Checker seat. The aggregation\nstage declares a repair: its first pass counts WARN as an error, the\nChecker/Builder defect loop feeds DF-BUILD-001 back, and the declared\nrepair fixes error_rate on pass 2.\n"
+      },
+      "checks": [
+        [
+          "python3",
+          "-m",
+          "logstats",
+          "data/sample.log"
+        ],
+        [
+          "python3",
+          "-c",
+          "import json,subprocess,sys; o=subprocess.check_output([sys.executable,'-m','logstats','--format','json','data/sample.log']); s=json.loads(o); assert s['total']==7 and s['skipped']==1 and s['by_level']['ERROR']==2, s"
+        ],
+        [
+          "python3",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests"
+        ]
+      ]
+    }
+  ]
+}

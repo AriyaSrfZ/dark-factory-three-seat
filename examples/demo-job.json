@@ -1,0 +1,36 @@
+{
+  "name": "demo-greeter",
+  "stages": [
+    {
+      "name": "module",
+      "files": {
+        "greeter.py": "def greet(name):\n    return f'hello {name}'\n"
+      },
+      "checks": [
+        [
+          "python3",
+          "-c",
+          "from greeter import greet; assert greet('factory')=='hello factory'"
+        ]
+      ]
+    },
+    {
+      "name": "cli",
+      "files": {
+        "main.py": "from greeter import greet\nif __name__=='__main__':\n    print(greet('world'))\n",
+        "README.md": "# demo-greeter\nRun: python3 main.py\n"
+      },
+      "checks": [
+        [
+          "python3",
+          "main.py"
+        ],
+        [
+          "python3",
+          "-c",
+          "import pathlib; assert 'demo-greeter' in pathlib.Path('README.md').read_text()"
+        ]
+      ]
+    }
+  ]
+}
